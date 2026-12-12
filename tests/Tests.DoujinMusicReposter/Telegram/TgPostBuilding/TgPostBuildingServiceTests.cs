@@ -1,5 +1,6 @@
 ﻿using System.Net;
 using System.Reflection;
+using System.Text;
 using DoujinMusicReposter.Telegram.Services.TgPostBuilding;
 using DoujinMusicReposter.Telegram.Services.TgPostBuilding.AudioTags;
 using DoujinMusicReposter.Telegram.Services.TgPostBuilding.Models;
@@ -109,6 +110,28 @@ public class TgPostBuildingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task BuildAsync_GivenArchiveWithLongJapaneseTitle_ShortensFilenameAndKeepsTitle()
+    {
+        var title = new string('初', 82);
+        _encodingRepairerMock.Setup(x => x.TryFix(TestData.Mp3Audio.Title)).Returns(title);
+        var post = new VkPostDto
+        {
+            Id = 228,
+            Text = "Text",
+            VkAudioArchives = [TestData.VkMp3Archive],
+        };
+
+        using var result = await _service.BuildAsync(post);
+
+        var audio = result.AudioFiles[TestData.Mp3AudioIndexInArchive];
+        audio.Title.Should().Be(title);
+        audio.Artist.Should().Be(TestData.Mp3Audio.Artist);
+        audio.FileName.Should().StartWith($"02. {TestData.Mp3Audio.Artist} - ").And.EndWith(".mp3");
+        Encoding.UTF8.GetByteCount(audio.FileName).Should().BeLessThanOrEqualTo(255);
+        File.Exists(audio.LocalFullName).Should().BeTrue();
+    }
+
+    [Fact]
     public async Task BuildAsync_GivenPostWithMp3ArchiveExceedingMaxAttachmentSize_Check()
     {
         var fieldInfo = typeof(TgPostBuildingService).GetField("MaxAttachmentSize", BindingFlags.NonPublic | BindingFlags.Static)!;
@@ -117,11 +140,12 @@ public class TgPostBuildingServiceTests : IDisposable
         {
             fieldInfo.SetValue(null, LimitedMaxAttachmentSize);
 
+            var archiveStem = new string('初', 81);
             var post = new VkPostDto
             {
                 Id = 228,
                 Text = "Text",
-                VkAudioArchives = [TestData.VkMp3Archive],
+                VkAudioArchives = [TestData.VkMp3Archive with { FileName = $"{archiveStem}🎵初.zip" }],
             };
 
             using var result = await _service.BuildAsync(post);
@@ -129,6 +153,7 @@ public class TgPostBuildingServiceTests : IDisposable
             result.TextParts[0].Should().StartWith("Text");
             result.Photo.Should().BeNull();
             result.AudioArchives.Should().HaveCount(2);
+            result.AudioArchives.Select(x => x.FileName).Should().Equal($"{archiveStem}.zip.001", $"{archiveStem}.zip.002");
             result.AudioFiles.Should().HaveCount(TestData.AudioInArchiveCount);
             result.AudioFiles[TestData.Mp3AudioIndexInArchive].Title.Should().Be(TestData.Mp3Audio.Title);
             result.AudioFiles[TestData.Mp3AudioIndexInArchive].Artist.Should().Be(TestData.Mp3Audio.Artist);
